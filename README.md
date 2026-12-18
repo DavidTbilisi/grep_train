@@ -24,6 +24,14 @@ Then:
 3. Type a command and press Enter. Any command that prints the right output wins.
 4. Stuck? Open **Show expected output**, take a 💡 hint (−25 points), or reveal the solution (0 points).
 
+**Deep links** open a drill straight from a URL (lesson videos use these):
+
+- `?skill=uniq-count`: practice focused on one skill (ids in `js/skills.js`)
+- `?mode=course&level=4`: the course at the first challenge of level 4
+- `?incident=break-in`: one incident (`break-in`, `slow-checkout`, `crash-flood`, `bandwidth-hog`)
+
+An unknown link opens the menu.
+
 **Works offline:** after your first visit, the game is saved in the browser, so it loads and plays without a connection. Browsers that support it can also install it as an app.
 
 Your progress is saved in the browser. To move it to another device, open **settings**: *Export file* saves a `.json` file and *Copy code* gives a short text code; *Import file* / *Import code* load either one (replacing the progress there, after a confirmation).

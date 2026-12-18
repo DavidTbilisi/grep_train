@@ -8,6 +8,7 @@ import { playClickSound, playCommandSound } from "./audio.js";
 import { animateTutorialContent, animateSettingsContent } from "./animations.js";
 import { attachCommandAutocomplete } from "./command-autocomplete.js";
 import { setupProgressTransfer, setProgressStatus } from "./progress-ui.js";
+import { parseDeepLink } from "./deep-link.js";
 
 let game;
 
@@ -97,7 +98,19 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("theme-select").addEventListener("change", (e) => setTheme(e.target.value));
 
   hideLoading();
+  openDeepLink();
 });
+
+// A lesson can link straight to a drill (see deep-link.js). The query is
+// dropped afterwards, so a reload or the menu doesn't jump back into it.
+function openDeepLink() {
+  const link = parseDeepLink(location.search);
+  if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+  if (!link) return;
+  if (link.mode === "practice") game.startPractice(link.skill);
+  else if (link.mode === "course") game.startCourse(link.index);
+  else game.startIncident(link.incident);
+}
 
 // Keyboard shortcuts (ignored while typing in the command input)
 document.addEventListener("keydown", (e) => {

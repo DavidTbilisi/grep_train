@@ -196,10 +196,10 @@ class GrepGameEngine {
 
   // ---------- Starting and stopping ----------
 
-  startCourse() {
+  startCourse(index = this.courseIndex) {
     this.mode = "course";
     this.enterGame();
-    this.loadCourse(this.courseIndex);
+    this.loadCourse(index);
   }
 
   startPractice(focus = null) {

@@ -22,6 +22,7 @@ const PRECACHE = [
   "js/audio.js",
   "js/awk.js",
   "js/command-autocomplete.js",
+  "js/deep-link.js",
   "js/diagnose.js",
   "js/game-data.js",
   "js/game-engine.js",
