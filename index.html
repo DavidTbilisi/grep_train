@@ -276,6 +276,16 @@
                                 <button class="terminal-button secondary" data-action="import-code">Import code</button>
                             </div>
                         </div>
+                        <div class="setting-item">
+                            <label for="sync-code">Account sync:</label>
+                            <div class="setting-control progress-code-control">
+                                <textarea id="sync-code" class="progress-code" rows="2" spellcheck="false"
+                                    placeholder="With a school plan, paste the sync code from your profile page to keep progress on your account."></textarea>
+                                <button class="terminal-button secondary" data-action="sync-connect">Connect</button>
+                                <button class="terminal-button secondary" data-action="sync-disconnect" hidden>Disconnect</button>
+                            </div>
+                        </div>
+                        <p id="sync-status" class="progress-status" role="status"></p>
                         <p class="setting-description">Your progress lives in this browser only. Export a file or copy a
                             code to move it to another device; importing replaces the progress here.</p>
                         <p id="progress-status" class="progress-status" role="status"></p>

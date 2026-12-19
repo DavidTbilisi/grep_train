@@ -154,6 +154,7 @@ class GrepGameEngine {
 
   save() {
     saveLearner(this.storage, this.learner);
+    this.onSave?.(); // account sync (main.js)
   }
 
   resetProgress() {

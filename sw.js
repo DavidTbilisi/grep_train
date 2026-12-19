@@ -18,6 +18,7 @@ const PRECACHE = [
   "styles.css",
   "manifest.webmanifest",
   "icon.svg",
+  "js/account-sync.js",
   "js/analytics.js",
   "js/animations.js",
   "js/audio.js",

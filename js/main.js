@@ -10,6 +10,7 @@ import { attachCommandAutocomplete } from "./command-autocomplete.js";
 import { setupProgressTransfer, setProgressStatus } from "./progress-ui.js";
 import { parseDeepLink } from "./deep-link.js";
 import { count } from "./analytics.js";
+import { createSync } from "./account-sync.js";
 
 let game;
 
@@ -79,6 +80,7 @@ document.addEventListener("DOMContentLoaded", () => {
   game = new GrepGameEngine();
   game.init();
   Object.assign(ACTIONS, setupProgressTransfer(() => game));
+  setupAccountSync();
   const commandInput = document.getElementById("command-input");
   attachCommandAutocomplete(commandInput, () => game);
   commandInput.addEventListener("keydown", (e) => {
@@ -101,6 +103,45 @@ document.addEventListener("DOMContentLoaded", () => {
   hideLoading();
   openDeepLink();
 });
+
+// Account sync (account-sync.js): progress also saved to a school account.
+function setupAccountSync() {
+  const status = document.getElementById("sync-status");
+  const box = document.getElementById("sync-code");
+  const disconnect = document.querySelector('[data-action="sync-disconnect"]');
+  const sync = createSync({
+    storage: localStorage,
+    fetch: (...args) => fetch(...args),
+    getLearner: () => game.learner,
+    // Keep the challenge on screen: only the progress behind it changes.
+    applyRemote: (learner) => {
+      game.learner = learner;
+      game.save();
+      game.updateMenu();
+    },
+    onStatus: (text, kind) => {
+      status.textContent = text;
+      status.className = `progress-status ${kind}`;
+    },
+  });
+  const showConnected = () => {
+    disconnect.hidden = !sync.connected();
+    box.placeholder = sync.connected()
+      ? "Connected: progress is saved to your account too."
+      : "With a school plan, paste the sync code from your profile page to keep progress on your account.";
+  };
+  game.onSave = () => sync.markSaved();
+  ACTIONS["sync-connect"] = async () => {
+    if (await sync.connect(box.value)) box.value = "";
+    showConnected();
+  };
+  ACTIONS["sync-disconnect"] = () => {
+    sync.disconnect();
+    showConnected();
+  };
+  showConnected();
+  sync.start();
+}
 
 // A lesson can link straight to a drill (see deep-link.js). The query is
 // dropped afterwards, so a reload or the menu doesn't jump back into it.

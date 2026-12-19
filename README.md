@@ -32,6 +32,8 @@ Then:
 
 An unknown link opens the menu.
 
+**Account sync:** with a plan on the school site, paste the sync code from your profile into Settings → Account sync, and progress follows your account across devices (the newer save wins). The copy in the browser stays, so offline play is unchanged.
+
 **Privacy:** visits are counted with [GoatCounter](https://www.goatcounter.com/): no cookies, no personal data. Besides page visits and where they came from, it counts four events: a lesson link opened, the 1st and 5th challenge solved, and progress exported. Offline, nothing is sent.
 
 **Works offline:** after your first visit, the game is saved in the browser, so it loads and plays without a connection. Browsers that support it can also install it as an app.
