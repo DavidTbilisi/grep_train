@@ -36,6 +36,7 @@ Deploy = push to `main`: GitHub Pages (legacy build) serves the repo root of `ma
 | `js/skill-map.js` | `renderSkillMap` | Skill map screen |
 | `js/progress-io.js` | `serialize`, `parseProgress`, `encodeCode`, `decodeCode`, `cleanLearner` | Pure. Progress files (`{app, format, exportedAt, learner}`) and codes (`GM1:` + base64url of deflate-raw JSON; `GM1p:` uncompressed fallback). Imports are validated field by field; unknown data is dropped |
 | `js/progress-ui.js` | `setupProgressTransfer` | Settings export/import buttons (download, file picker, clipboard with a fallback) |
+| `js/analytics.js` | `count`, `solvedTotal`, `countMilestones` | GoatCounter events (no-op when count.js isn't loaded): `solved-1`, `solved-5`, `export`, `deep-link-<mode>` |
 | `js/deep-link.js` | `parseDeepLink` | Pure. `?skill=`, `?mode=course&level=N`, `?incident=` → what to open on load (main.js), or null for the menu |
 | `js/game-engine.js` | `GrepGameEngine`, `CHALLENGES` | Course/practice/placement flow, scoring, feeding results into the learner model, command history |
 | `js/command-autocomplete.js` | `attachCommandAutocomplete` | Tab completion for commands (also after `\|`), per-tool flags, and file names |

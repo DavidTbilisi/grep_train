@@ -28,6 +28,7 @@ import { generatePlacement, PLACEMENT_STEPS } from "./generator.js";
 import { generateVariant } from "./variants.js";
 import { checkOutput } from "./diagnose.js";
 import { renderSkillMap } from "./skill-map.js";
+import { countMilestones, solvedTotal } from "./analytics.js";
 import { SCENARIOS, buildIncident } from "./incidents.js";
 import { renderIncidentList } from "./incident-list.js";
 import { playSuccessSound } from "./audio.js";
@@ -620,6 +621,7 @@ class GrepGameEngine {
     let score = outcomeScore({ ...this.attempt, hintsUsed: this.penalties, wrong: predict ? 0 : this.attempt.wrong });
     if (predict) score = Math.min(score, PREDICT_SCORE_CAP);
     const used = detectSkills(command);
+    const solvedBefore = solvedTotal(this.learner);
     const changes = recordResult(this.learner, score > 0 && used.length ? used : c.skills, score);
     this.attempt.recorded = true;
 
@@ -637,6 +639,7 @@ class GrepGameEngine {
       pointsText = `+${earned} points (total ${this.score})`;
     }
     this.save();
+    countMilestones(solvedBefore, solvedTotal(this.learner));
     this.updateUI();
     playSuccessSound();
 

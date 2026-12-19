@@ -9,6 +9,7 @@ import { animateTutorialContent, animateSettingsContent } from "./animations.js"
 import { attachCommandAutocomplete } from "./command-autocomplete.js";
 import { setupProgressTransfer, setProgressStatus } from "./progress-ui.js";
 import { parseDeepLink } from "./deep-link.js";
+import { count } from "./analytics.js";
 
 let game;
 
@@ -107,6 +108,8 @@ function openDeepLink() {
   const link = parseDeepLink(location.search);
   if (location.search) history.replaceState(null, "", location.pathname + location.hash);
   if (!link) return;
+  // Which lesson links bring people in; count.js has loaded by window load.
+  window.addEventListener("load", () => count(`deep-link-${link.mode}`));
   if (link.mode === "practice") game.startPractice(link.skill);
   else if (link.mode === "course") game.startCourse(link.index);
   else game.startIncident(link.incident);

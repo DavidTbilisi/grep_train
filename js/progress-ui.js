@@ -10,6 +10,7 @@ import {
   describeProgress,
   ImportError,
 } from "./progress-io.js";
+import { count } from "./analytics.js";
 
 const MAX_FILE_BYTES = 1_000_000;
 
@@ -75,10 +76,12 @@ export function setupProgressTransfer(getGame) {
       const name = progressFileName();
       download(serialize(getGame().learner), name);
       setProgressStatus(`Saved ${name}.`, "ok");
+      count("export");
     },
     "import-file": () => picker.click(),
     "copy-code": async () => {
       const code = await encodeCode(getGame().learner);
+      count("export");
       const box = document.getElementById("progress-code");
       box.value = code;
       box.select();
