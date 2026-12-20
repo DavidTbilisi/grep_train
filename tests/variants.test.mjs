@@ -116,9 +116,11 @@ test("wrong choices are what the mistaken commands really print (vs bash)", () =
     for (const d of [1, 2, 3]) {
       const v = generateVariant(skill.id, d, "fix", d * 31);
       const commands = mutants(v).filter((m) => !m.result.error);
-      const real = runBash(v.files, commands.map((m) => m.command));
+      const real = runBash(v.files, commands.map((m) => m.command), v.tree);
+      // find lists in directory order on disk, so compare find output as sets.
+      const shape = (lines) => (v.tree ? normalizeSpaces(lines).sort() : normalizeSpaces(lines));
       commands.forEach((m, i) => {
-        if (JSON.stringify(normalizeSpaces(real[i])) !== JSON.stringify(normalizeSpaces(m.result.output))) {
+        if (JSON.stringify(shape(real[i])) !== JSON.stringify(shape(m.result.output))) {
           failures.push(`${m.command}\n  bash: ${JSON.stringify(real[i])}\n  sim:  ${JSON.stringify(m.result.output)}`);
         }
       });

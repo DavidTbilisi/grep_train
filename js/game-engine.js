@@ -65,6 +65,7 @@ const HELP = [
   "  uniq                drop repeated lines  (-c count them)",
   "  cut -d' ' -f N      pick column N",
   "  awk '{print $N}'    pick column N  (filter: awk '$5 == 404')",
+  "  find . -name '*.js'  files by name  (-type f|d|l, -size +10k, -mtime -7, -exec CMD {} +)",
   "  ls / clear / help",
 ];
 
@@ -487,6 +488,10 @@ class GrepGameEngine {
   renderFileTree() {
     const tree = document.getElementById("file-tree-content");
     tree.innerHTML = "";
+    if (this.challenge.tree) {
+      this.renderFolderTree(tree);
+      return;
+    }
     for (const name of Object.keys(this.challenge.files)) {
       const item = document.createElement("div");
       item.className = "file-item";
@@ -495,6 +500,29 @@ class GrepGameEngine {
       item.querySelector(".file-name").textContent = name;
       item.addEventListener("click", () => this.showFile(name));
       tree.appendChild(item);
+    }
+  }
+
+  // find challenges: every folder, file, and link, with sizes and ages.
+  renderFolderTree(box) {
+    const ICONS = { d: "📁", f: "📄", l: "🔗" };
+    const age = (mmin) => (mmin < 60 ? `${Math.floor(mmin)} min` : `${Math.floor(mmin / 1440)} d`);
+    const size = (bytes) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KiB`);
+    for (const e of this.challenge.tree) {
+      if (e.path === ".") continue;
+      const item = document.createElement("div");
+      item.className = "file-item";
+      item.dataset.file = e.path;
+      item.style.paddingLeft = `${(e.path.split("/").length - 1) * 1.2 + 0.5}em`;
+      item.innerHTML = `<span class="file-icon"></span><span class="file-name"></span>`;
+      item.querySelector(".file-icon").textContent = ICONS[e.type];
+      const name = e.path.slice(e.path.lastIndexOf("/") + 1);
+      const info =
+        e.type === "f" ? `${size(new TextEncoder().encode(this.challenge.files[e.path]).length)}, ${age(e.mmin)}`
+        : e.type === "l" ? `→ ${e.target}` : age(e.mmin);
+      item.querySelector(".file-name").textContent = `${name}  (${info})`;
+      if (e.type === "f") item.addEventListener("click", () => this.showFile(e.path));
+      box.appendChild(item);
     }
   }
 
@@ -570,7 +598,7 @@ class GrepGameEngine {
       return;
     }
 
-    const result = runCommandLine(command, this.challenge.files);
+    const result = runCommandLine(command, this.challenge.files, this.challenge.tree);
     if (result.error) {
       this.addOutput(result.error, "error");
       if (!isExploring(command)) this.wrongAnswer();

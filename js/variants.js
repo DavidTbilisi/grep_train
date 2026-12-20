@@ -225,6 +225,24 @@ const MUTATIONS = [
     apply: replace(/\bgrep ((?:-[A-Za-z]+ )?)'([^'|{]+ [^'|{]+)'/, "grep $1$2"),
     explain: "Without quotes, the shell splits the pattern at the space, so grep searches for the first word in a file named after the second.",
   },
+  {
+    kind: "unquoted-glob",
+    skill: "find-name",
+    apply: replace(/(-i?name )'([^']*[*?[][^']*)'/, "$1$2"),
+    explain: "Unquoted, the shell expands the pattern against the top folder first, so find gets a file name (or several) instead of the pattern.",
+  },
+  {
+    kind: "wrong-type",
+    skill: "find-type",
+    apply: replace(/-type f\b/, "-type d"),
+    explain: "-type d keeps folders; files are -type f.",
+  },
+  {
+    kind: "size-rounding",
+    skill: "find-size-time",
+    apply: replace(/-size -1024c/, "-size -1k"),
+    explain: "find rounds sizes up to whole units, so -size -1k only matches empty files.",
+  },
 ];
 
 /**
@@ -237,7 +255,7 @@ function mutants(challenge) {
   return MUTATIONS.flatMap((mutation) => {
     const command = mutation.apply(challenge.solution);
     if (!command || command === challenge.solution) return [];
-    const result = runCommandLine(command, challenge.files);
+    const result = runCommandLine(command, challenge.files, challenge.tree);
     if (!result.error && normalize(result.output, names).join("\n") === want) return [];
     return [{ mutation, command, result }];
   });

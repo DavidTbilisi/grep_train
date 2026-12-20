@@ -1,8 +1,12 @@
 // Shell - a tiny, pure simulator of grep and common log analysis tools.
 // No DOM access, so it can be unit-tested in Node (see tests/shell.test.mjs).
 //
-// Supported: grep, cat, head, tail, wc, sort, uniq, cut, awk, ls
+// Supported: grep, cat, head, tail, wc, sort, uniq, cut, awk, ls, find
 // joined with pipes (|), with single/double quotes and * globs.
+//
+// `files` maps a path ("src/app.js") to its content. find challenges also pass
+// a `tree`: every entry [{ path, type: "f"|"d"|"l", mmin, target }] with "." as
+// the root, mmin = minutes since the last change, target = a symlink's target.
 
 import { compileAwk, AwkError } from "./awk.js";
 
@@ -17,6 +21,10 @@ const TOOLS = {
   cut: { flags: ["-c", "-d", "-f"], run: cut },
   awk: { flags: ["-F"], run: awk },
   ls: { flags: [], run: ls },
+  find: {
+    flags: ["-name", "-iname", "-type", "-size", "-empty", "-mtime", "-mmin", "-maxdepth", "-mindepth", "-not", "-exec", "-print"],
+    run: find,
+  },
 };
 
 class ShellError extends Error {}
@@ -48,6 +56,12 @@ function parseCommandLine(line) {
       if (ch === '"') part = part.replace(/\\(["\\$`])/g, "$1");
       word.text += part;
       i = end;
+    } else if (ch === ";") {
+      throw new ShellError(
+        line.includes("-exec")
+          ? "find: missing argument to `-exec' (the shell ends the command at a bare ; so write \\; or ';')"
+          : "this shell runs one command line at a time: drop the ;"
+      );
     } else if (ch === "\\" && i + 1 < line.length) {
       word = word || { text: "", quoted: false };
       word.quoted = true;
@@ -65,13 +79,12 @@ function parseCommandLine(line) {
   return stages;
 }
 
-function expandGlobs(words, files) {
-  const names = Object.keys(files);
+// Like bash: * ? [...] don't cross a /, and the matches come back sorted.
+function expandGlobs(words, files, tree) {
+  const names = [...new Set([...Object.keys(files), ...(tree || []).map((e) => e.path)])].sort();
   return words.flatMap(({ text, quoted }) => {
-    if (quoted || !/[*?]/.test(text)) return [text];
-    const re = new RegExp(
-      "^" + text.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$"
-    );
+    if (quoted || !/[*?]|\[.+\]/.test(text)) return [text];
+    const re = globToRegex(text, false, "[^/]");
     const matches = names.filter((n) => re.test(n));
     return matches.length ? matches : [text];
   });
@@ -136,9 +149,23 @@ function readInputs(cmd, names, ctx) {
     return [{ name: "(standard input)", lines: ctx.stdin }];
   }
   return names.map((name) => {
-    if (!(name in ctx.files)) throw new ShellError(`${cmd}: ${name}: No such file or directory`);
-    return { name, lines: toLines(ctx.files[name]) };
+    const path = resolveFile(name, ctx);
+    if (path === null) throw new ShellError(`${cmd}: ${name}: No such file or directory`);
+    return { name, lines: toLines(ctx.files[path]) };
   });
+}
+
+// "./src/app.js" -> "src/app.js"; "." stays ".".
+const cleanPath = (path) => path.replace(/\/{2,}/g, "/").replace(/^(\.\/)+/, "").replace(/(.)\/$/, "$1") || ".";
+const parentOf = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".");
+const baseOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+
+// The files key a name refers to, following a symlink; null if there is none.
+function resolveFile(name, ctx) {
+  let path = cleanPath(name);
+  const link = ctx.tree?.find((e) => e.path === path && e.type === "l");
+  if (link) path = cleanPath(parentOf(path) === "." ? link.target : `${parentOf(path)}/${link.target}`);
+  return path in ctx.files ? path : null;
 }
 
 function toInt(cmd, value, what) {
@@ -405,7 +432,187 @@ function awk(args, ctx) {
 }
 
 function ls(args, ctx) {
-  return Object.keys(ctx.files);
+  if (!ctx.tree) return Object.keys(ctx.files);
+  const dir = cleanPath(args.find((a) => !a.startsWith("-")) || ".");
+  return ctx.tree.filter((e) => e.path !== "." && parentOf(e.path) === dir).map((e) => baseOf(e.path)).sort();
+}
+
+// A glob (* ? [...]) as a RegExp: find -name matches it against base names.
+// `any` is what * and ? may match: "." in find, "[^/]" in the shell's globs.
+function globToRegex(glob, ignoreCase, any = ".") {
+  let out = "";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === "*") out += `${any}*`;
+    else if (ch === "?") out += any;
+    else if (ch === "[" && glob.indexOf("]", i + 2) !== -1) {
+      const end = glob.indexOf("]", i + 2);
+      out += "[" + glob.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
+      i = end;
+    } else if (ch === "\\" && i + 1 < glob.length) out += glob[++i].replace(/[.+^${}()|[\]\\*?]/g, "\\$&");
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`, ignoreCase ? "i" : "");
+}
+
+const SIZE_UNITS = { "": 512, c: 1, w: 2, b: 512, k: 1024, M: 1024 ** 2, G: 1024 ** 3 };
+
+// +N more than N, -N less than N, N exactly N.
+function compareN(cmd, flag, value) {
+  const m = String(value).match(/^([+-]?)(\d+)$/);
+  if (!m) throw new ShellError(`${cmd}: invalid argument \`${value}' to \`${flag}'`);
+  const n = Number(m[2]);
+  return m[1] === "+" ? (x) => x > n : m[1] === "-" ? (x) => x < n : (x) => x === n;
+}
+
+function find(args, ctx) {
+  const tree = ctx.tree;
+  if (!tree) throw new ShellError("find: there is no folder tree here: find has its own challenges in practice");
+  const byPath = new Map(tree.map((e) => [e.path, e]));
+  const children = (path) => tree.filter((e) => e.path !== "." && parentOf(e.path) === path).sort((a, b) => (a.path < b.path ? -1 : 1));
+  // shortcut: a folder is 4096 bytes as on ext4; other filesystems differ, so templates pair -size with -type f.
+  const sizeOf = (e) => (e.type === "f" ? new TextEncoder().encode(ctx.files[e.path]).length : e.type === "l" ? e.target.length : 4096);
+
+  let i = 0;
+  const starts = [];
+  while (i < args.length && !args[i].startsWith("-") && args[i] !== "!") starts.push(args[i++]);
+  if (!starts.length) starts.push(".");
+
+  const out = [];
+  const tests = []; // [{ fn(entry, shown) -> bool }] joined with AND, evaluated in order
+  const batches = []; // -exec ... {} + : [{ words, paths }]
+  let maxdepth = Infinity;
+  let mindepth = 0;
+  let hasAction = false;
+  let sawTest = false;
+
+  for (; i < args.length; i++) {
+    let neg = false;
+    let flag = args[i];
+    while (flag === "!" || flag === "-not") {
+      neg = !neg;
+      flag = args[++i];
+      if (flag === undefined) throw new ShellError("find: expected an expression after '-not'");
+    }
+    const value = () => {
+      if (i + 1 >= args.length) throw new ShellError(`find: missing argument to \`${flag}'`);
+      return args[++i];
+    };
+    const test = (fn) => {
+      sawTest = true;
+      tests.push(neg ? (e, shown) => !fn(e, shown) : fn);
+    };
+    switch (flag) {
+      case "-name":
+      case "-iname": {
+        const re = globToRegex(value(), flag === "-iname");
+        test((e, shown) => re.test(baseOf(shown)));
+        break;
+      }
+      case "-type": {
+        const type = value();
+        if (!["f", "d", "l"].includes(type)) throw new ShellError(`find: Unknown argument to -type: ${type}`);
+        test((e) => e.type === type);
+        break;
+      }
+      case "-size": {
+        const m = value().match(/^([+-]?\d+)([cwbkMG]?)$/);
+        if (!m) throw new ShellError(`find: invalid -size argument: \`${args[i]}'`);
+        const unit = SIZE_UNITS[m[2]];
+        const cmp = compareN("find", "-size", m[1]);
+        // Sizes are rounded UP to whole units, so -size -1k only matches empty files.
+        test((e) => cmp(Math.ceil(sizeOf(e) / unit)));
+        break;
+      }
+      case "-empty":
+        test((e) => (e.type === "f" ? sizeOf(e) === 0 : e.type === "d" && children(e.path).length === 0));
+        break;
+      case "-mtime":
+      case "-mmin": {
+        const cmp = compareN("find", flag, value());
+        const unit = flag === "-mtime" ? 1440 : 1; // whole days / minutes, fractions dropped
+        test((e) => cmp(Math.floor(e.mmin / unit)));
+        break;
+      }
+      case "-maxdepth":
+      case "-mindepth": {
+        const n = value();
+        if (!/^\d+$/.test(n)) throw new ShellError(`find: Expected a positive decimal integer argument to ${flag}, but got \`${n}'`);
+        if (flag === "-maxdepth") maxdepth = Number(n);
+        else mindepth = Number(n);
+        break;
+      }
+      case "-print":
+        hasAction = true;
+        tests.push((e, shown) => (out.push(shown), true));
+        break;
+      case "-delete":
+        throw new ShellError(
+          sawTest
+            ? "find: this practice shell doesn't delete files. Check the list first with the same command without -delete."
+            : "find: -delete placed first deletes EVERY file under the folder, because find reads the expression left to right. Put the tests first and -delete last, and run it without -delete first."
+        );
+      case "-exec": {
+        const words = [];
+        let end = null;
+        for (i++; i < args.length; i++) {
+          if (args[i] === ";" || (args[i] === "+" && words[words.length - 1] === "{}")) {
+            end = args[i];
+            break;
+          }
+          words.push(args[i]);
+        }
+        if (!end || !words.length) throw new ShellError("find: missing argument to `-exec' (end it with \\; or {} +)");
+        const tool = TOOLS[words[0]];
+        if (!tool || words[0] === "find") throw new ShellError(`find: ${words[0]}: command not found here`);
+        hasAction = true;
+        if (end === "+") {
+          const batch = { words: words.slice(0, -1), paths: [] };
+          batches.push(batch);
+          // Folders only earn an "Is a directory" on stderr, which isn't compared.
+          tests.push((e, shown) => (e.type !== "d" && batch.paths.push(shown), true));
+        } else {
+          tests.push((e, shown) => {
+            try {
+              out.push(...tool.run(words.slice(1).map((w) => w.replaceAll("{}", shown)), { ...ctx, stdin: null }));
+              return true;
+            } catch (err) {
+              if (err instanceof ShellError) return false; // stderr isn't compared
+              throw err;
+            }
+          });
+        }
+        break;
+      }
+      default:
+        if (!flag.startsWith("-")) {
+          const after = args.slice(0, i).reverse().find((a) => /^-i?name$/.test(a));
+          throw new ShellError(
+            `find: paths must precede expression: \`${flag}'` +
+              (after ? ` (an unquoted pattern after ${after}? Quote it: ${after} '*.txt')` : "")
+          );
+        }
+        throw new ShellError(`find: unknown predicate \`${flag}'`);
+    }
+  }
+  if (!hasAction) tests.push((e, shown) => (out.push(shown), true));
+
+  for (const start of starts) {
+    const root = byPath.get(cleanPath(start));
+    if (!root) throw new ShellError(`find: '${start}': No such file or directory`);
+    const prefix = start.replace(/(.)\/+$/, "$1");
+    const walk = (e, shown, depth) => {
+      if (depth >= mindepth) tests.every((fn) => fn(e, shown));
+      if (e.type !== "d" || depth >= maxdepth) return;
+      for (const child of children(e.path)) walk(child, `${prefix}/${child.path.slice(root.path === "." ? 0 : root.path.length + 1)}`, depth + 1);
+    };
+    walk(root, start, 0);
+  }
+  // shortcut: -exec {} + always counts as true, and wc skips folders instead of printing 0 for them; fine for practice.
+  for (const { words, paths } of batches) {
+    if (paths.length) out.push(...TOOLS[words[0]].run([...words.slice(1), ...paths], { ...ctx, stdin: null }));
+  }
+  return out;
 }
 
 // ---------- Public API ----------
@@ -428,19 +635,20 @@ function splitPipeline(line) {
  * Run a command line such as `grep ERROR app.log | wc -l`.
  * @param {string} line
  * @param {Record<string, string>} files  virtual file system: name -> content
+ * @param {Array<object> | null} tree  every file, folder, and symlink (find challenges only)
  * @returns {{ output: string[] } | { error: string }}
  */
-function runCommandLine(line, files) {
+function runCommandLine(line, files, tree = null) {
   try {
     const stages = parseCommandLine(line.trim());
     let stdin = null;
     for (const words of stages) {
-      const [name, ...args] = expandGlobs(words, files);
+      const [name, ...args] = expandGlobs(words, files, tree);
       const tool = TOOLS[name];
       if (!tool) {
         throw new ShellError(`${name}: command not found (available: ${Object.keys(TOOLS).join(", ")})`);
       }
-      stdin = tool.run(args, { files, stdin });
+      stdin = tool.run(args, { files, stdin, tree });
     }
     return { output: stdin };
   } catch (e) {

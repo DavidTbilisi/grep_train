@@ -7,6 +7,7 @@
 
 import { runCommandLine } from "./shell.js";
 import { SKILL_BY_ID } from "./skills.js";
+import { generateTree, FIND_TEMPLATES } from "./find-track.js";
 
 // ---------- Seeded randomness ----------
 
@@ -2183,6 +2184,8 @@ const PLACEMENT = [
 // ---------- Building challenges ----------
 
 // Each template's id is its index, so the engine can avoid repeating one.
+TEMPLATES.push(...FIND_TEMPLATES);
+
 TEMPLATES.forEach((template, id) => {
   template.id = id;
 });
@@ -2200,13 +2203,15 @@ function build(templates, seed, extra) {
   const r = makeRng(seed);
   for (let tries = 0; tries < 50; tries++) {
     const logs = generateLogs(r);
+    const template = r.pick(templates);
+    // find templates get a folder tree instead of the logs.
+    const world = template.tree ? generateTree(r) : { files: logs, tree: null };
     const run = (cmd) => {
-      const result = runCommandLine(cmd, logs);
+      const result = runCommandLine(cmd, world.files, world.tree);
       if (result.error) throw new Error(`Generator solution failed: ${cmd}: ${result.error}`);
       return result.output;
     };
-    const template = r.pick(templates);
-    const made = template.make(r, logs, run);
+    const made = template.make(r, template.tree ? world : logs, run);
     if (!made) continue;
     const expected = run(made.solution);
     if (!expected.length || (expected.length === 1 && expected[0] === "0") || expected.length > 25) continue;
@@ -2214,7 +2219,8 @@ function build(templates, seed, extra) {
     const primary = SKILL_BY_ID[template.skills[0]];
     return {
       ...made,
-      files: Object.fromEntries(made.files.map((name) => [name, logs[name]])),
+      files: world.tree ? world.files : Object.fromEntries(made.files.map((name) => [name, logs[name]])),
+      ...(world.tree && { tree: world.tree }),
       learn: primary.learn,
       skills: template.skills,
       difficulty: template.difficulty,

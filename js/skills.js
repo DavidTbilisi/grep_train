@@ -143,6 +143,32 @@ const SKILLS = [
     requires: ["regex-repeat"],
     learn: "-o prints only the part of each line that matched, one match per line.",
   },
+
+  // find track (its challenges use a folder tree instead of the logs)
+  {
+    id: "find-name",
+    name: "Find files by name (find -name)",
+    requires: [],
+    learn: "find . -name '*.log' lists everything under . whose name matches. Quote the pattern, or the shell expands the * first.",
+  },
+  {
+    id: "find-type",
+    name: "Files, folders, links (find -type)",
+    requires: ["find-name"],
+    learn: "-type f keeps regular files, -type d folders, -type l symbolic links. -maxdepth 1 stays in the top folder; -not flips the next test.",
+  },
+  {
+    id: "find-size-time",
+    name: "Size and age (find -size, -mtime)",
+    requires: ["find-type"],
+    learn: "-size +10k is bigger than 10 KiB, -mtime -7 changed in the last 7 days, -mmin -30 in the last 30 minutes. -empty finds empty files and folders.",
+  },
+  {
+    id: "find-exec",
+    name: "Run a command on each file (find -exec)",
+    requires: ["find-type", "grep-basic"],
+    learn: "-exec grep -l TODO {} + runs grep on the found files; {} stands for their paths. End with {} + (all at once) or \\; (one at a time).",
+  },
 ];
 
 const SKILL_BY_ID = Object.fromEntries(SKILLS.map((skill) => [skill.id, skill]));
@@ -256,6 +282,12 @@ function detectSkills(command) {
         if (flags.has("n") && ((flags.has("r") && later.includes("head")) || (!flags.has("r") && later.includes("tail")))) {
           found.add("top-n");
         }
+        break;
+      case "find":
+        if (args.includes("-name") || args.includes("-iname")) found.add("find-name");
+        if (args.includes("-type")) found.add("find-type");
+        if (["-size", "-mtime", "-mmin", "-empty"].some((flag) => args.includes(flag))) found.add("find-size-time");
+        if (args.includes("-exec")) found.add("find-exec");
         break;
       case "uniq":
         if (earlier.includes("sort")) found.add("sort-uniq");

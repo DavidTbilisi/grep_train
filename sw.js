@@ -19,6 +19,7 @@ const PRECACHE = [
   "manifest.webmanifest",
   "icon.svg",
   "js/account-sync.js",
+  "js/find-track.js",
   "js/analytics.js",
   "js/animations.js",
   "js/audio.js",

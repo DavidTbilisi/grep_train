@@ -35,6 +35,9 @@ function diagnose(got, want, command, solution) {
   const result = (kind, message, skill = null) => ({ kind, message, skill });
   const caseTip = forgot("grep-i") ? " grep is case-sensitive: -i ignores case." : "";
 
+  if (/\bfind\b.*\s-i?name\s+[^'"\s]*[*?[]/.test(command)) {
+    return result("unquoted-glob", "Quote the -name pattern, like find . -name '*.md'. Unquoted, the shell swaps it for the matching names in this folder before find runs.", "find-name");
+  }
   if (got.length === 0) {
     return result("empty", `No output at all. Check the spelling and case of your pattern.${caseTip}`, caseTip ? "grep-i" : null);
   }
@@ -138,6 +141,7 @@ const MISTAKE_LABELS = {
   "missing-counts": "Forgot uniq -c",
   order: "Right lines, wrong order",
   "uniq-unsorted": "uniq without sort first",
+  "unquoted-glob": "Unquoted find -name pattern",
   duplicates: "Left duplicates in",
   inverted: "Inverted match (-v) the wrong way",
   "too-many": "Filter too loose",

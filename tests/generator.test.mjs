@@ -82,8 +82,10 @@ test("generated expected output matches real bash", () => {
 
   const failures = [];
   for (const c of challenges) {
-    const [real] = runBash(c.files, [c.solution]);
-    if (JSON.stringify(normalizeSpaces(real)) !== JSON.stringify(normalizeSpaces(c.expected))) {
+    const [real] = runBash(c.files, [c.solution], c.tree);
+    // find lists in directory order on disk, so compare find output as sets.
+    const shape = (lines) => (c.tree ? normalizeSpaces(lines).sort() : normalizeSpaces(lines));
+    if (JSON.stringify(shape(real)) !== JSON.stringify(shape(c.expected))) {
       failures.push(`${c.solution} (seed ${c.seed})\n  bash: ${JSON.stringify(real)}\n  sim:  ${JSON.stringify(c.expected)}`);
     }
   }

@@ -42,7 +42,7 @@ Your progress is saved in the browser. To move it to another device, open **sett
 
 ## 🧠 How Practice Adapts
 
-- **22 skills**, each with prerequisites: grep basics, -i, -v, -c, -n, -E, head/tail, wc, pipes, columns, sort | uniq, uniq -c, awk filters, top-N reports, an awk totals track (sums with `END`, averages and maximums, totals per key with arrays), and a regex track (`^`/`$` anchors, `[0-9]` classes, `-w` whole words, `+`/`{n}` repetition, `-o` extraction).
+- **26 skills**, each with prerequisites: grep basics, -i, -v, -c, -n, -E, head/tail, wc, pipes, columns, sort | uniq, uniq -c, awk filters, top-N reports, an awk totals track (sums with `END`, averages and maximums, totals per key with arrays), a regex track (`^`/`$` anchors, `[0-9]` classes, `-w` whole words, `+`/`{n}` repetition, `-o` extraction), and a find track on a generated folder tree (`-name`/`-iname`, `-type`, `-size`/`-mtime`/`-mmin`/`-empty`, `-exec ... {} +` and `\;`), with diagnoses for the unquoted-pattern trap and `-delete` placed first.
 - **Mastery** per skill goes from 0 to 100%. Every result moves it towards how well you did: a clean first-try solve counts most, wrong runs and hints count less, revealing the solution or giving up after trying counts as a miss. Three clean solves in a row master a skill.
 - **Credit for what you actually used.** Solve "count the errors" with `grep | wc -l` instead of `grep -c`, and pipes and wc get the credit, not `-c`, so `-c` comes back.
 - **Wrong answers are diagnosed**: wrong order, `uniq` without `sort`, lines instead of a count, missing `-i`, inverted `-v`, wrong column, and more. Each one names the fix.
