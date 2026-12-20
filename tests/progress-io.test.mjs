@@ -89,9 +89,9 @@ test("imported data is cleaned field by field", () => {
 });
 
 test("describeProgress summarizes for the confirmation", () => {
-  assert.equal(describeProgress(newLearner()), "0/26 skills mastered, 0 points");
+  assert.equal(describeProgress(newLearner()), "0/30 skills mastered, 0 points");
   assert.equal(
     describeProgress(sampleLearner()),
-    "7/26 skills mastered, 3 course challenges, 1 incident, 1150 points"
+    "7/30 skills mastered, 3 course challenges, 1 incident, 1150 points"
   );
 });

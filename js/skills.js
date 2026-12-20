@@ -4,7 +4,7 @@
 // The array order is the teaching order: the skill map lists skills in this
 // order and the scheduler uses it to break ties.
 
-import { splitPipeline } from "./shell.js";
+import { splitPipelines } from "./shell.js";
 
 const SKILLS = [
   {
@@ -169,6 +169,33 @@ const SKILLS = [
     requires: ["find-type", "grep-basic"],
     learn: "-exec grep -l TODO {} + runs grep on the found files; {} stands for their paths. End with {} + (all at once) or \\; (one at a time).",
   },
+
+  // permissions track (same folder tree)
+  {
+    id: "perm-read",
+    name: "Read permissions (ls -l, find -perm)",
+    requires: ["find-type"],
+    learn: "rwxr-x--- reads in threes: owner rwx, group r-x, others ---. find -perm -g=w finds what the group may write; /111 means any execute bit.",
+  },
+  {
+    id: "chmod-octal",
+    name: "chmod with numbers (chmod 640)",
+    requires: ["perm-read"],
+    learn: "r=4, w=2, x=1, added per digit: owner, group, others. 640 is rw-r-----. chmod -v says what changed.",
+  },
+  {
+    id: "chmod-symbolic",
+    name: "chmod with letters (u+x, go-w)",
+    requires: ["perm-read"],
+    learn: "u owner, g group, o others, a all; + adds, - removes, = sets exactly: chmod -v u+x,g-w file.",
+  },
+  {
+    id: "umask",
+    name: "umask (new file permissions)",
+    requires: ["chmod-octal"],
+    learn: "New files start from 666 and folders from 777, minus the umask's bits: umask 027 gives rw-r----- files and rwxr-x--- folders.",
+  },
+
 ];
 
 const SKILL_BY_ID = Object.fromEntries(SKILLS.map((skill) => [skill.id, skill]));
@@ -220,9 +247,14 @@ function scanArgs(tool, args) {
  * @returns {string[]}
  */
 function detectSkills(command) {
-  const stages = splitPipeline(command);
-  if (!stages) return [];
+  const pipelines = splitPipelines(command);
+  if (!pipelines) return [];
   const found = new Set();
+  for (const stages of pipelines) detectInPipeline(stages, found);
+  return [...found];
+}
+
+function detectInPipeline(stages, found) {
   if (stages.length > 1) found.add("pipes");
 
   stages.forEach(([tool, ...args], i) => {
@@ -284,6 +316,7 @@ function detectSkills(command) {
         }
         break;
       case "find":
+        if (args.includes("-perm")) found.add("perm-read");
         if (args.includes("-name") || args.includes("-iname")) found.add("find-name");
         if (args.includes("-type")) found.add("find-type");
         if (["-size", "-mtime", "-mmin", "-empty"].some((flag) => args.includes(flag))) found.add("find-size-time");
@@ -293,9 +326,20 @@ function detectSkills(command) {
         if (earlier.includes("sort")) found.add("sort-uniq");
         if (flags.has("c")) found.add("uniq-count");
         break;
+      case "ls":
+        if (flags.has("l")) found.add("perm-read");
+        break;
+      case "chmod": {
+        const mode = args.find((a) => !/^-[vc]+$/.test(a)) || "";
+        if (/^[0-7]+$/.test(mode)) found.add("chmod-octal");
+        else if (mode) found.add("chmod-symbolic");
+        break;
+      }
+      case "umask":
+        found.add("umask");
+        break;
     }
   });
-  return [...found];
 }
 
 export { SKILLS, SKILL_BY_ID, ancestors, detectSkills };

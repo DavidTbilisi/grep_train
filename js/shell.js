@@ -1,12 +1,14 @@
 // Shell - a tiny, pure simulator of grep and common log analysis tools.
 // No DOM access, so it can be unit-tested in Node (see tests/shell.test.mjs).
 //
-// Supported: grep, cat, head, tail, wc, sort, uniq, cut, awk, ls, find
-// joined with pipes (|), with single/double quotes and * globs.
+// Supported: grep, cat, head, tail, wc, sort, uniq, cut, awk, ls, find, and
+// on a folder tree chmod, chown, umask, touch, mkdir; joined with pipes (|),
+// ; and &&, with single/double quotes and * ? [...] globs.
 //
 // `files` maps a path ("src/app.js") to its content. find challenges also pass
-// a `tree`: every entry [{ path, type: "f"|"d"|"l", mmin, target }] with "." as
-// the root, mmin = minutes since the last change, target = a symlink's target.
+// a `tree`: every entry [{ path, type: "f"|"d"|"l", mmin, target, mode, owner,
+// group }] with "." as the root, mmin = minutes since the last change, target =
+// a symlink's target, mode = permission bits (0o640).
 
 import { compileAwk, AwkError } from "./awk.js";
 
@@ -20,9 +22,14 @@ const TOOLS = {
   uniq: { flags: ["-c", "-d", "-u"], run: uniq },
   cut: { flags: ["-c", "-d", "-f"], run: cut },
   awk: { flags: ["-F"], run: awk },
-  ls: { flags: [], run: ls },
+  ls: { flags: ["-l", "-d", "-a"], run: ls },
+  chmod: { flags: ["-v", "-c"], run: chmod },
+  chown: { flags: ["-v"], run: chown },
+  umask: { flags: ["-S"], run: umask },
+  touch: { flags: [], run: (args, ctx) => create("touch", "f", args, ctx) },
+  mkdir: { flags: ["-p"], run: (args, ctx) => create("mkdir", "d", args, ctx) },
   find: {
-    flags: ["-name", "-iname", "-type", "-size", "-empty", "-mtime", "-mmin", "-maxdepth", "-mindepth", "-not", "-exec", "-print"],
+    flags: ["-name", "-iname", "-type", "-size", "-empty", "-mtime", "-mmin", "-maxdepth", "-mindepth", "-perm", "-not", "-exec", "-print"],
     run: find,
   },
 };
@@ -31,9 +38,11 @@ class ShellError extends Error {}
 
 // ---------- Parsing ----------
 
-// Split a command line into pipeline stages of words, honoring quotes.
+// Split a command line into pipelines (joined by ; or &&), each a list of
+// stages of words, honoring quotes.
 function parseCommandLine(line) {
-  const stages = [[]];
+  const pipelines = [[[]]];
+  let stages = pipelines[0];
   let word = null; // { text, quoted }
   const push = () => {
     if (word) stages[stages.length - 1].push(word);
@@ -47,6 +56,14 @@ function parseCommandLine(line) {
     } else if (ch === "|") {
       push();
       stages.push([]);
+    } else if (ch === ";" || (ch === "&" && line[i + 1] === "&")) {
+      push();
+      if (ch === "&") i++;
+      if (stages.length === 1 && stages[0].length === 0) throw new ShellError(`syntax error near unexpected token \`${ch === ";" ? ";" : "&&"}'`);
+      stages = [[]];
+      pipelines.push(stages);
+    } else if (ch === "&") {
+      throw new ShellError("this shell doesn't run commands in the background (&)");
     } else if (ch === "'" || ch === '"') {
       word = word || { text: "", quoted: false };
       word.quoted = true;
@@ -56,12 +73,6 @@ function parseCommandLine(line) {
       if (ch === '"') part = part.replace(/\\(["\\$`])/g, "$1");
       word.text += part;
       i = end;
-    } else if (ch === ";") {
-      throw new ShellError(
-        line.includes("-exec")
-          ? "find: missing argument to `-exec' (the shell ends the command at a bare ; so write \\; or ';')"
-          : "this shell runs one command line at a time: drop the ;"
-      );
     } else if (ch === "\\" && i + 1 < line.length) {
       word = word || { text: "", quoted: false };
       word.quoted = true;
@@ -73,10 +84,12 @@ function parseCommandLine(line) {
   }
   push();
 
-  if (stages.some((s) => s.length === 0)) {
+  // A trailing ; is fine (ls;).
+  if (pipelines.length > 1 && stages.length === 1 && stages[0].length === 0) pipelines.pop();
+  if (pipelines.some((p) => p.some((s) => s.length === 0))) {
     throw new ShellError("syntax error near unexpected token `|'");
   }
-  return stages;
+  return pipelines;
 }
 
 // Like bash: * ? [...] don't cross a /, and the matches come back sorted.
@@ -431,10 +444,163 @@ function awk(args, ctx) {
   }
 }
 
+// ---------- The folder tree: listing and permissions ----------
+
+const entryAt = (ctx, name) => ctx.tree?.find((e) => e.path === cleanPath(name));
+const childrenOf = (ctx, path) =>
+  ctx.tree.filter((e) => e.path !== "." && parentOf(e.path) === path).sort((a, b) => (a.path < b.path ? -1 : 1));
+// shortcut: a folder is 4096 bytes as on ext4; other filesystems differ, so templates pair -size with -type f.
+const sizeOf = (e, ctx) => (e.type === "f" ? new TextEncoder().encode(ctx.files[e.path]).length : e.type === "l" ? e.target.length : 4096);
+const modeOf = (e) => e.mode ?? (e.type === "d" ? 0o755 : e.type === "l" ? 0o777 : 0o644);
+const rwx = (mode) => [6, 3, 0].map((s) => ((mode >> s) & 4 ? "r" : "-") + ((mode >> s) & 2 ? "w" : "-") + ((mode >> s) & 1 ? "x" : "-")).join("");
+const octal = (mode) => mode.toString(8).padStart(4, "0");
+
+// The entry a name means, following a symlink (chmod and chown act on the target).
+function targetOf(ctx, cmd, name) {
+  let e = entryAt(ctx, name);
+  if (e?.type === "l") e = entryAt(ctx, parentOf(e.path) === "." ? e.target : `${parentOf(e.path)}/${e.target}`);
+  if (!e) throw new ShellError(`${cmd}: cannot access '${name}': No such file or directory`);
+  return e;
+}
+
+// ls -l dates: a fixed "now", so expected output never depends on the clock.
+const NOW = Date.UTC(2024, 5, 1, 12, 0);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function longListing(rows, ctx) {
+  const cells = rows.map(({ e, name }) => {
+    const d = new Date(NOW - e.mmin * 60000);
+    const date = `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+    const links = e.type === "d" ? 2 + childrenOf(ctx, e.path).filter((c) => c.type === "d").length : 1;
+    return [(e.type === "f" ? "-" : e.type) + rwx(modeOf(e)), String(links), e.owner ?? "alice", e.group ?? "dev",
+      String(sizeOf(e, ctx)), date, name + (e.type === "l" ? ` -> ${e.target}` : "")];
+  });
+  const width = (i) => Math.max(...cells.map((c) => c[i].length));
+  return cells.map((c) => [c[0], c[1].padStart(width(1)), c[2].padEnd(width(2)), c[3].padEnd(width(3)), c[4].padStart(width(4)), c[5], c[6]].join(" "));
+}
+const pad2 = (n) => String(n).padStart(2, "0");
+
+// shortcut: no "total" line in ls -l; -a adds . and .. (there are no dotfiles), and .. of the top folder is itself.
 function ls(args, ctx) {
-  if (!ctx.tree) return Object.keys(ctx.files);
-  const dir = cleanPath(args.find((a) => !a.startsWith("-")) || ".");
-  return ctx.tree.filter((e) => e.path !== "." && parentOf(e.path) === dir).map((e) => baseOf(e.path)).sort();
+  const { opts, operands } = parseOptions("ls", args, { l: true, a: true, d: true });
+  if (!ctx.tree) {
+    if (opts.l || opts.d) throw new ShellError("ls: -l and -d need a folder tree: try them in a find or permissions challenge");
+    return Object.keys(ctx.files);
+  }
+  const names = operands.length ? operands : ["."];
+  const show = (rows) => (opts.l ? longListing(rows, ctx) : rows.map((row) => row.name));
+  const entries = names.map((name) => {
+    const e = entryAt(ctx, name);
+    if (!e) throw new ShellError(`ls: cannot access '${name}': No such file or directory`);
+    return { e, name };
+  });
+  const isDir = ({ e }) => e.type === "d" && !opts.d;
+  const out = show(entries.filter((row) => !isDir(row)).sort((a, b) => (a.name < b.name ? -1 : 1)));
+  for (const row of entries.filter(isDir)) {
+    if (out.length) out.push("");
+    if (names.length > 1) out.push(`${row.name}:`);
+    const dots = opts.a ? [{ e: row.e, name: "." }, { e: entryAt(ctx, parentOf(row.e.path)) ?? row.e, name: ".." }] : [];
+    out.push(...show([...dots, ...childrenOf(ctx, row.e.path).map((e) => ({ e, name: baseOf(e.path) }))]));
+  }
+  return out;
+}
+
+const WHO = { u: 0o700, g: 0o070, o: 0o007, a: 0o777 };
+
+/**
+ * A chmod mode applied to `mode`: octal (640) or symbolic (u+x,g-w, go=, g=u).
+ * Symbolic clauses with no u/g/o/a only touch the bits the umask allows.
+ */
+function applyMode(cmd, spec, mode, isDir, umask) {
+  if (/^0?[0-7]{3}$/.test(spec)) return parseInt(spec, 8);
+  if (/^[0-7]+$/.test(spec)) throw new ShellError(`${cmd}: use three digits like 640 (setuid, setgid, and sticky bits aren't part of this practice)`);
+  for (const clause of spec.split(",")) {
+    const m = clause.match(/^([ugoa]*)((?:[-+=](?:[ugo]|[rwxX]*))+)$/);
+    if (!m) throw new ShellError(`${cmd}: invalid mode: '${spec}'`);
+    const who = m[1] ? [...m[1]].reduce((bits, c) => bits | WHO[c], 0) : 0o777;
+    const allowed = m[1] ? who : who & ~umask;
+    for (const [, op, perms] of m[2].matchAll(/([-+=])([ugo]|[rwxX]*)/g)) {
+      let bits = /^[ugo]$/.test(perms)
+        ? ((mode >> { u: 6, g: 3, o: 0 }[perms]) & 7) * 0o111
+        : [...perms].reduce((b, c) => b | ({ r: 0o444, w: 0o222, x: 0o111 }[c] ?? (isDir || mode & 0o111 ? 0o111 : 0)), 0);
+      bits &= allowed;
+      mode = op === "+" ? mode | bits : op === "-" ? mode & ~bits : (mode & ~who) | bits;
+    }
+  }
+  return mode;
+}
+
+// chmod [-v|-c] MODE FILE... (-v reports every file, -c only changed ones)
+function chmod(args, ctx) {
+  if (!ctx.tree) throw new ShellError("chmod: there are no permissions here: try a permissions challenge");
+  const flags = args.filter((a) => /^-[vc]+$/.test(a)).join("");
+  const [spec, ...names] = args.filter((a) => !/^-[vc]+$/.test(a));
+  if (!names.length) throw new ShellError(spec ? `chmod: missing operand after '${spec}'` : "chmod: missing operand");
+  return names.flatMap((name) => {
+    const e = targetOf(ctx, "chmod", name);
+    const before = modeOf(e);
+    e.mode = applyMode("chmod", spec, before, e.type === "d", ctx.state.umask);
+    if (e.mode !== before && (flags.includes("v") || flags.includes("c"))) {
+      return [`mode of '${name}' changed from ${octal(before)} (${rwx(before)}) to ${octal(e.mode)} (${rwx(e.mode)})`];
+    }
+    return flags.includes("v") ? [`mode of '${name}' retained as ${octal(before)} (${rwx(before)})`] : [];
+  });
+}
+
+// chown [-v] OWNER[:GROUP] FILE...  (simulated: anyone may give files away here)
+function chown(args, ctx) {
+  if (!ctx.tree) throw new ShellError("chown: there are no owners here: try a permissions challenge");
+  const verbose = args.includes("-v");
+  const [spec, ...names] = args.filter((a) => a !== "-v");
+  const m = String(spec).match(/^([a-z_][\w-]*)?(?::([a-z_][\w-]*))?$/);
+  if (!m || (!m[1] && !m[2])) throw new ShellError(`chown: invalid user: '${spec}'`);
+  if (!names.length) throw new ShellError(`chown: missing operand after '${spec}'`);
+  return names.flatMap((name) => {
+    const e = targetOf(ctx, "chown", name);
+    const before = `${e.owner ?? "alice"}:${e.group ?? "dev"}`;
+    e.owner = m[1] ?? e.owner;
+    e.group = m[2] ?? e.group;
+    const after = `${e.owner ?? "alice"}:${e.group ?? "dev"}`;
+    if (!verbose) return [];
+    return [after === before ? `ownership of '${name}' retained as ${before}` : `changed ownership of '${name}' from ${before} to ${after}`];
+  });
+}
+
+// umask, umask -S, umask 027, umask u=rwx,g=rx,o=
+function umask(args, ctx) {
+  const symbolic = args[0] === "-S";
+  const [spec] = symbolic ? args.slice(1) : args;
+  if (spec !== undefined) {
+    if (/^0?[0-7]{3}$/.test(spec)) ctx.state.umask = parseInt(spec, 8);
+    else ctx.state.umask = ~applyMode("umask", spec, ~ctx.state.umask & 0o777, true, 0) & 0o777;
+    return [];
+  }
+  if (!symbolic) return [octal(ctx.state.umask)];
+  const allowed = ~ctx.state.umask & 0o777;
+  return [["u", "g", "o"].map((who, i) => `${who}=${rwx(allowed).slice(i * 3, i * 3 + 3).replace(/-/g, "")}`).join(",")];
+}
+
+// touch / mkdir: new entries get 666 / 777 minus the umask, and the top folder's owner.
+function create(cmd, type, args, ctx) {
+  if (!ctx.tree) throw new ShellError(`${cmd}: there is no folder tree here: try a permissions challenge`);
+  const names = args.filter((a) => a !== "-p");
+  if (!names.length) throw new ShellError(`${cmd}: missing operand`);
+  const root = entryAt(ctx, ".");
+  for (const name of names) {
+    const path = cleanPath(name);
+    const existing = entryAt(ctx, path);
+    if (existing) {
+      if (type === "d") throw new ShellError(`mkdir: cannot create directory '${name}': File exists`);
+      existing.mmin = 0;
+      continue;
+    }
+    if (entryAt(ctx, parentOf(path))?.type !== "d") {
+      throw new ShellError(type === "d" ? `mkdir: cannot create directory '${name}': No such file or directory` : `touch: cannot touch '${name}': No such file or directory`);
+    }
+    ctx.tree.push({ path, type, mode: (type === "d" ? 0o777 : 0o666) & ~ctx.state.umask, owner: root.owner, group: root.group, mmin: 0 });
+    if (type === "f") ctx.files[path] = "";
+  }
+  return [];
 }
 
 // A glob (* ? [...]) as a RegExp: find -name matches it against base names.
@@ -469,9 +635,7 @@ function find(args, ctx) {
   const tree = ctx.tree;
   if (!tree) throw new ShellError("find: there is no folder tree here: find has its own challenges in practice");
   const byPath = new Map(tree.map((e) => [e.path, e]));
-  const children = (path) => tree.filter((e) => e.path !== "." && parentOf(e.path) === path).sort((a, b) => (a.path < b.path ? -1 : 1));
-  // shortcut: a folder is 4096 bytes as on ext4; other filesystems differ, so templates pair -size with -type f.
-  const sizeOf = (e) => (e.type === "f" ? new TextEncoder().encode(ctx.files[e.path]).length : e.type === "l" ? e.target.length : 4096);
+  const children = (path) => childrenOf(ctx, path);
 
   let i = 0;
   const starts = [];
@@ -521,11 +685,22 @@ function find(args, ctx) {
         const unit = SIZE_UNITS[m[2]];
         const cmp = compareN("find", "-size", m[1]);
         // Sizes are rounded UP to whole units, so -size -1k only matches empty files.
-        test((e) => cmp(Math.ceil(sizeOf(e) / unit)));
+        test((e) => cmp(Math.ceil(sizeOf(e, ctx) / unit)));
+        break;
+      }
+      case "-perm": {
+        // MODE exactly, -MODE all of these bits, /MODE any of them
+        const spec = value();
+        const kind = /^[-/]/.test(spec) ? spec[0] : "=";
+        const want = applyMode("find", kind === "=" ? spec : spec.slice(1), 0, false, 0);
+        test((e) => {
+          const mode = modeOf(e);
+          return kind === "=" ? mode === want : kind === "-" ? (mode & want) === want : want === 0 || (mode & want) !== 0;
+        });
         break;
       }
       case "-empty":
-        test((e) => (e.type === "f" ? sizeOf(e) === 0 : e.type === "d" && children(e.path).length === 0));
+        test((e) => (e.type === "f" ? sizeOf(e, ctx) === 0 : e.type === "d" && children(e.path).length === 0));
         break;
       case "-mtime":
       case "-mmin": {
@@ -618,13 +793,14 @@ function find(args, ctx) {
 // ---------- Public API ----------
 
 /**
- * Split a command line into pipeline stages of plain words, without running it.
- * Used to see which tools and flags a learner used.
- * @returns {string[][] | null}  null if the line doesn't parse
+ * Split a command line into its pipelines (joined by ; or &&), each a list
+ * of stages of plain words, without running it. Used to see which tools and
+ * flags a learner used.
+ * @returns {string[][][] | null}  null if the line doesn't parse
  */
-function splitPipeline(line) {
+function splitPipelines(line) {
   try {
-    return parseCommandLine(line.trim()).map((words) => words.map((w) => w.text));
+    return parseCommandLine(line.trim()).map((stages) => stages.map((words) => words.map((w) => w.text)));
   } catch (e) {
     if (e instanceof ShellError) return null;
     throw e;
@@ -633,6 +809,8 @@ function splitPipeline(line) {
 
 /**
  * Run a command line such as `grep ERROR app.log | wc -l`.
+ * Every command line starts from the same files: chmod, touch, umask and the
+ * rest change a copy that lasts until the end of the line.
  * @param {string} line
  * @param {Record<string, string>} files  virtual file system: name -> content
  * @param {Array<object> | null} tree  every file, folder, and symlink (find challenges only)
@@ -640,21 +818,26 @@ function splitPipeline(line) {
  */
 function runCommandLine(line, files, tree = null) {
   try {
-    const stages = parseCommandLine(line.trim());
-    let stdin = null;
-    for (const words of stages) {
-      const [name, ...args] = expandGlobs(words, files, tree);
-      const tool = TOOLS[name];
-      if (!tool) {
-        throw new ShellError(`${name}: command not found (available: ${Object.keys(TOOLS).join(", ")})`);
+    const state = { files: { ...files }, tree: tree && tree.map((e) => ({ ...e })), umask: 0o022 };
+    const output = [];
+    // shortcut: an error stops the whole line, even after ; (bash would go on).
+    for (const stages of parseCommandLine(line.trim())) {
+      let stdin = null;
+      for (const words of stages) {
+        const [name, ...args] = expandGlobs(words, state.files, state.tree);
+        const tool = TOOLS[name];
+        if (!tool) {
+          throw new ShellError(`${name}: command not found (available: ${Object.keys(TOOLS).join(", ")})`);
+        }
+        stdin = tool.run(args, { files: state.files, tree: state.tree, stdin, state });
       }
-      stdin = tool.run(args, { files, stdin, tree });
+      output.push(...stdin);
     }
-    return { output: stdin };
+    return { output };
   } catch (e) {
     if (e instanceof ShellError) return { error: e.message };
     throw e;
   }
 }
 
-export { runCommandLine, splitPipeline, TOOLS };
+export { runCommandLine, splitPipelines, TOOLS };

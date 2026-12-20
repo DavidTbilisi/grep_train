@@ -243,6 +243,54 @@ const MUTATIONS = [
     apply: replace(/-size -1024c/, "-size -1k"),
     explain: "find rounds sizes up to whole units, so -size -1k only matches empty files.",
   },
+  {
+    kind: "perm-class",
+    skill: "perm-read",
+    apply: (cmd) => {
+      const m = cmd.match(/-perm -([ugo])=/);
+      return m ? cmd.replace(m[0], `-perm -${{ u: "g", g: "o", o: "u" }[m[1]]}=`) : null;
+    },
+    explain: "Read the right three letters: owner first, then group, then others.",
+  },
+  {
+    kind: "perm-all-any",
+    skill: "perm-read",
+    apply: (cmd) => (/-perm \/\d/.test(cmd) ? cmd.replace("-perm /", "-perm -") : cmd.replace(/-perm -(\d)/, "-perm /$1")),
+    explain: "-perm -MODE needs ALL of the bits, -perm /MODE ANY of them.",
+  },
+  {
+    kind: "octal-order",
+    skill: "chmod-octal",
+    apply: replace(/chmod -v ([0-7])([0-7])([0-7]) /, "chmod -v $3$2$1 "),
+    explain: "The digits are owner, group, others, in that order.",
+  },
+  {
+    kind: "symbolic-class",
+    skill: "chmod-symbolic",
+    apply: (cmd) => {
+      const m = cmd.match(/chmod -v ([ugo])([-+=])/);
+      return m ? cmd.replace(m[0], `chmod -v ${{ u: "g", g: "o", o: "g" }[m[1]]}${m[2]}`) : null;
+    },
+    explain: "u is the owner (user), g the group, o everyone else (others).",
+  },
+  {
+    kind: "symbolic-op",
+    skill: "chmod-symbolic",
+    apply: (cmd) => {
+      const m = cmd.match(/chmod -v ([ugoa]*)([-+])/);
+      return m ? cmd.replace(m[0], `chmod -v ${m[1]}${m[2] === "+" ? "-" : "+"}`) : null;
+    },
+    explain: "+ adds permissions, - takes them away.",
+  },
+  {
+    kind: "umask-inverted",
+    skill: "umask",
+    apply: (cmd) => {
+      const m = cmd.match(/umask (0?)([0-7]{3})\b/);
+      return m ? cmd.replace(m[0], `umask ${m[1]}${(0o777 ^ parseInt(m[2], 8)).toString(8).padStart(3, "0")}`) : null;
+    },
+    explain: "A umask lists the bits to take AWAY: 027 removes w from the group and everything from others.",
+  },
 ];
 
 /**

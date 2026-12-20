@@ -5,7 +5,7 @@ import { generateChallenge, generateFromTemplate, makeRng, TEMPLATES } from "../
 import { normalize } from "../js/diagnose.js";
 import { runCommandLine } from "../js/shell.js";
 import { SKILLS, SKILL_BY_ID } from "../js/skills.js";
-import { runBash, normalizeSpaces } from "./bash.mjs";
+import { runBash, normalizeSpaces, comparable } from "./bash.mjs";
 
 const apply = (kind, cmd) => MUTATIONS.filter((m) => m.kind === kind).map((m) => m.apply(cmd)).filter(Boolean);
 
@@ -117,8 +117,8 @@ test("wrong choices are what the mistaken commands really print (vs bash)", () =
       const v = generateVariant(skill.id, d, "fix", d * 31);
       const commands = mutants(v).filter((m) => !m.result.error);
       const real = runBash(v.files, commands.map((m) => m.command), v.tree);
-      // find lists in directory order on disk, so compare find output as sets.
-      const shape = (lines) => (v.tree ? normalizeSpaces(lines).sort() : normalizeSpaces(lines));
+      // find lists in disk order and ls -l shows real owners and dates: see comparable().
+      const shape = (lines) => (v.tree ? comparable(lines) : normalizeSpaces(lines));
       commands.forEach((m, i) => {
         if (JSON.stringify(shape(real[i])) !== JSON.stringify(shape(m.result.output))) {
           failures.push(`${m.command}\n  bash: ${JSON.stringify(real[i])}\n  sim:  ${JSON.stringify(m.result.output)}`);

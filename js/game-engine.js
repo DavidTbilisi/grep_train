@@ -54,6 +54,9 @@ const CHALLENGES = LEVELS.flatMap((level, levelIndex) =>
   })
 );
 
+// 0o750 -> "rwxr-x---" (folder-tree panel)
+const RWX = (mode) => [6, 3, 0].map((s) => ((mode >> s) & 4 ? "r" : "-") + ((mode >> s) & 2 ? "w" : "-") + ((mode >> s) & 1 ? "x" : "-")).join("");
+
 const HELP = [
   "Available commands (combine them with |):",
   "  grep PATTERN FILE   lines matching PATTERN  (-i -v -c -n -w -o -E -A -B -C)",
@@ -66,6 +69,9 @@ const HELP = [
   "  cut -d' ' -f N      pick column N",
   "  awk '{print $N}'    pick column N  (filter: awk '$5 == 404')",
   "  find . -name '*.js'  files by name  (-type f|d|l, -size +10k, -mtime -7, -exec CMD {} +)",
+  "  ls -l               permissions, owner, group  (-d for a folder itself)",
+  "  chmod -v 640 FILE   change permissions  (or letters: u+x, go-w, o=)",
+  "  umask / touch / mkdir   new-file permissions;  join commands with ;",
   "  ls / clear / help",
 ];
 
@@ -520,7 +526,8 @@ class GrepGameEngine {
       const info =
         e.type === "f" ? `${size(new TextEncoder().encode(this.challenge.files[e.path]).length)}, ${age(e.mmin)}`
         : e.type === "l" ? `→ ${e.target}` : age(e.mmin);
-      item.querySelector(".file-name").textContent = `${name}  (${info})`;
+      const perms = e.mode === undefined || e.type === "l" ? "" : `${RWX(e.mode)} ${e.owner}:${e.group}, `;
+      item.querySelector(".file-name").textContent = `${name}  (${perms}${info})`;
       if (e.type === "f") item.addEventListener("click", () => this.showFile(e.path));
       box.appendChild(item);
     }

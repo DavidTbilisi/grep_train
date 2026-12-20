@@ -82,6 +82,26 @@ function generateTree(r) {
   file(`tmp/${tmp[1]}`, `session=${r.int(4096, 65535).toString(16)}\n`);
 
   tree.push({ path: "latest.log", type: "l", target: "logs/app.log", mmin: half(r.pick(MINUTE_AGES)) });
+
+  // Permissions (perm-track.js): scripts to run, a secret, and a few odd modes.
+  dir("scripts");
+  for (const name of ["deploy.sh", "backup.sh", "check.sh"]) file(`scripts/${name}`, `#!/bin/sh\necho ${name.replace(".sh", "")}\n`);
+  file("secrets.env", "DB_PASSWORD=hunter2\n");
+  for (const e of tree) Object.assign(e, { mode: e.type === "d" ? 0o755 : e.type === "l" ? 0o777 : 0o644, owner: "alice", group: "dev" });
+  const set = (path, mode, owner = "alice", group = "dev") => Object.assign(tree.find((e) => e.path === path), { mode, owner, group });
+  set("secrets.env", r.pick([0o600, 0o640, 0o644]));
+  set("notes.txt", r.pick([0o640, 0o644, 0o664]));
+  set("scripts/deploy.sh", r.pick([0o755, 0o750, 0o775]));
+  set("scripts/backup.sh", r.pick([0o744, 0o750, 0o700]));
+  set("scripts/check.sh", r.pick([0o644, 0o664]));
+  set(tree.find((e) => e.path.startsWith("docs/") && e.path.endsWith(".md")).path, 0o664);
+  for (const e of tree.filter((x) => x.path.startsWith("logs/"))) set(e.path, 0o640, "root", "adm");
+  set("logs", 0o750, "root", "adm");
+  for (const e of tree.filter((x) => x.path.startsWith("backup"))) set(e.path, e.type === "d" ? 0o700 : 0o600, "root", "root");
+  set("tmp", 0o777);
+  set(`tmp/${tmp[0]}`, 0o644, "www-data", "www-data");
+  set(`tmp/${tmp[1]}`, 0o666, "www-data", "www-data");
+
   tree.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { files, tree };
 }

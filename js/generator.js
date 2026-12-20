@@ -8,6 +8,7 @@
 import { runCommandLine } from "./shell.js";
 import { SKILL_BY_ID } from "./skills.js";
 import { generateTree, FIND_TEMPLATES } from "./find-track.js";
+import { PERM_TEMPLATES } from "./perm-track.js";
 
 // ---------- Seeded randomness ----------
 
@@ -2184,7 +2185,7 @@ const PLACEMENT = [
 // ---------- Building challenges ----------
 
 // Each template's id is its index, so the engine can avoid repeating one.
-TEMPLATES.push(...FIND_TEMPLATES);
+TEMPLATES.push(...FIND_TEMPLATES, ...PERM_TEMPLATES);
 
 TEMPLATES.forEach((template, id) => {
   template.id = id;

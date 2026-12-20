@@ -38,6 +38,12 @@ function diagnose(got, want, command, solution) {
   if (/\bfind\b.*\s-i?name\s+[^'"\s]*[*?[]/.test(command)) {
     return result("unquoted-glob", "Quote the -name pattern, like find . -name '*.md'. Unquoted, the shell swaps it for the matching names in this folder before find runs.", "find-name");
   }
+  if (got.length === 0 && /\bchmod\b/.test(command) && !/\bchmod\s+-[vc]/.test(command)) {
+    return result("chmod-silent", "chmod prints nothing when it works. Add -v (chmod -v ...) so it reports the change.");
+  }
+  if (got.length === 0 && /\bumask\b/.test(command)) {
+    return result("umask-silent", "Setting the umask prints nothing. Follow it with ; and a command that shows the result, like touch f; ls -l f.");
+  }
   if (got.length === 0) {
     return result("empty", `No output at all. Check the spelling and case of your pattern.${caseTip}`, caseTip ? "grep-i" : null);
   }
@@ -142,6 +148,8 @@ const MISTAKE_LABELS = {
   order: "Right lines, wrong order",
   "uniq-unsorted": "uniq without sort first",
   "unquoted-glob": "Unquoted find -name pattern",
+  "chmod-silent": "chmod without -v (no output)",
+  "umask-silent": "Set the umask but showed nothing",
   duplicates: "Left duplicates in",
   inverted: "Inverted match (-v) the wrong way",
   "too-many": "Filter too loose",

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateChallenge, generateFromTemplate, generatePlacement, PLACEMENT_STEPS, TEMPLATES } from "../js/generator.js";
 import { SKILLS, detectSkills } from "../js/skills.js";
-import { runBash, normalizeSpaces } from "./bash.mjs";
+import { runBash, normalizeSpaces, comparable } from "./bash.mjs";
 
 const DIFFICULTIES = [1, 2, 3];
 
@@ -83,8 +83,8 @@ test("generated expected output matches real bash", () => {
   const failures = [];
   for (const c of challenges) {
     const [real] = runBash(c.files, [c.solution], c.tree);
-    // find lists in directory order on disk, so compare find output as sets.
-    const shape = (lines) => (c.tree ? normalizeSpaces(lines).sort() : normalizeSpaces(lines));
+    // find lists in disk order and ls -l shows real owners and dates: see comparable().
+    const shape = (lines) => (c.tree ? comparable(lines) : normalizeSpaces(lines));
     if (JSON.stringify(shape(real)) !== JSON.stringify(shape(c.expected))) {
       failures.push(`${c.solution} (seed ${c.seed})\n  bash: ${JSON.stringify(real)}\n  sim:  ${JSON.stringify(c.expected)}`);
     }
